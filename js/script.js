@@ -56,7 +56,14 @@
     function githubRawUrl(path) {
         const { owner, repo } = getRepositoryInfo();
         const encodedPath = path.split("/").map(encodeURIComponent).join("/");
-        return `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(config.branch)}/${encodedPath}`;
+        // 在 GitHub Pages 使用同站路徑，避免每個 SVG 都跨網域請求 Raw GitHub。
+        if (location.hostname.toLowerCase() === `${owner.toLowerCase()}.github.io`) {
+            const projectPrefix = location.pathname.split("/").filter(Boolean)[0] || "";
+            const base = projectPrefix === `${owner}.github.io` ? "/" : `/${encodeURIComponent(projectPrefix)}/`;
+            return new URL(base + encodedPath, location.origin).href;
+        }
+        // 本機開發時保留原有的 Raw GitHub 讀取方式。
+        return `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(config.branch || "main")}/${encodedPath}`;
     }
 
 
@@ -136,6 +143,10 @@
                 );
             }
     
+            console.error("GitHub API 檔案清單請求失敗：", apiUrl, error);
+            if (error instanceof TypeError) {
+                throw new Error(`瀏覽器無法讀取 GitHub API（網路或跨來源連線失敗）：${apiUrl}。請到 F12 → Network 檢查這筆請求。`);
+            }
             throw error;
         }
     }
@@ -574,40 +585,14 @@
                         loadSvg(roughEntry.path)
                     ]);
     
-                    // 正規化 SVG
-                    const neatSvgText = normalizeSvgForMorph(
-                        rawNeatSvg, 1
-                    );
-    
-                    const roughSvgText = normalizeSvgForMorph(
-                        rawRoughSvg, 1.5
-                    );
-    
-                    // 解析 SVG
-                    const parser = new DOMParser();
-    
-                    const neatDoc = parser.parseFromString(
-                        neatSvgText,
-                        "image/svg+xml"
-                    );
-    
-                    const roughDoc = parser.parseFromString(
-                        roughSvgText,
-                        "image/svg+xml"
-                    );
-    
-                    const neatSvg = neatDoc.documentElement;
-                    const roughSvg = roughDoc.documentElement;
-    
-                    const sourcePaths = [
-                        ...neatSvg.querySelectorAll("path")
-                    ];
-    
-                    const targetPaths = [
-                        ...roughSvg.querySelectorAll("path")
-                    ];
-    
-                    // 路徑數量不同時，退回原始文字
+                    // normalizeSvgForMorph 已回傳 SVG DOM 元素，無須再次用 DOMParser 解析。
+                const neatSvg = normalizeSvgForMorph(rawNeatSvg, 1);
+                const roughSvg = normalizeSvgForMorph(rawRoughSvg, 1.5);
+
+                const sourcePaths = [...neatSvg.querySelectorAll("path")];
+                const targetPaths = [...roughSvg.querySelectorAll("path")];
+
+                                // 路徑數量不同時，退回原始文字
                     if (
                         sourcePaths.length === 0 ||
                         sourcePaths.length !== targetPaths.length
