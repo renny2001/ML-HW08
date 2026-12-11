@@ -534,8 +534,7 @@
 
 
     async function renderOriginalShowcase(category) {
-        await document.fonts.load('48pt "Merge"');
-    
+        // 字型已在 initFontSelector() 載入；不再要求不存在的 Merge.ttf。
         const lines = document.querySelectorAll(".phrase-line");
     
         for (const line of lines) {
@@ -574,30 +573,10 @@
                         loadSvg(roughEntry.path)
                     ]);
     
-                    // 正規化 SVG
-                    const neatSvgText = normalizeSvgForMorph(
-                        rawNeatSvg, 1
-                    );
-    
-                    const roughSvgText = normalizeSvgForMorph(
-                        rawRoughSvg, 1.5
-                    );
-    
-                    // 解析 SVG
-                    const parser = new DOMParser();
-    
-                    const neatDoc = parser.parseFromString(
-                        neatSvgText,
-                        "image/svg+xml"
-                    );
-    
-                    const roughDoc = parser.parseFromString(
-                        roughSvgText,
-                        "image/svg+xml"
-                    );
-    
-                    const neatSvg = neatDoc.documentElement;
-                    const roughSvg = roughDoc.documentElement;
+                    // normalizeSvgForMorph 回傳 SVG 元素，直接使用即可。
+                    // 不可再交給 DOMParser.parseFromString（需要字串）。
+                    const neatSvg = normalizeSvgForMorph(rawNeatSvg, 1);
+                    const roughSvg = normalizeSvgForMorph(rawRoughSvg, 1.5);
     
                     const sourcePaths = [
                         ...neatSvg.querySelectorAll("path")
