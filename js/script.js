@@ -257,4 +257,600 @@
         svg.style.width = `${temporarySize}px`;
         svg.style.height = `${temporarySize}px`;
         svg.style.visibility = "hidden";
-        svg.style.pointerEvents = "non
+        svg.style.pointerEvents = "none";
+        document.body.append(svg);
+    }
+
+    function unmountAfterMeasurement(svg) {
+        svg.remove();
+        const state = svg.__measurementState;
+
+        if (state) {
+            if (state.width === null) svg.removeAttribute("width");
+            else svg.setAttribute("width", state.width);
+
+            if (state.height === null) svg.removeAttribute("height");
+            else svg.setAttribute("height", state.height);
+
+            if (state.style === null) svg.removeAttribute("style");
+            else svg.setAttribute("style", state.style);
+
+            delete svg.__measurementState;
+        }
+    }
+
+    function normalizeSvgForDisplay(svg) {
+        mountForMeasurement(svg);
+        try {
+            const box = svg.getBBox();
+            if (box && box.width > 0 && box.height > 0) {
+                const padX = Math.max(box.width * 0.06, 2);
+                const padY = Math.max(box.height * 0.06, 2);
+                svg.setAttribute("viewBox", [
+                    box.x - padX, box.y - padY,
+                    box.width + padX * 2, box.height + padY * 2
+                ].join(" "));
+            }
+            svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+            svg.removeAttribute("width");
+            svg.removeAttribute("height");
+            svg.classList.add("phrase-glyph");
+            return svg;
+        } finally {
+            unmountAfterMeasurement(svg);
+        }
+    }
+
+
+    async function initFontSelector(paths) {
+        const select = document.getElementById("fontSelect");
+    
+        if (!select) return;
+    
+        const fontFiles = paths.filter(path =>
+            /\.(ttf|otf|woff2?)$/i.test(path)
+        );
+    
+        select.innerHTML = "";
+    
+        if (fontFiles.length === 0) {
+            select.innerHTML = '<option value="">找不到字型</option>';
+            return;
+        }
+    
+        const loadedFonts = [];
+    
+        for (const path of fontFiles) {
+            const fileName = path.split("/").pop();
+            const fontName = fileName.replace(/\.[^.]+$/, "");
+    
+            try {
+                const fontFace = new FontFace(
+                    fontName,
+                    `url("${githubRawUrl(path)}")`
+                );
+    
+                await fontFace.load();
+                document.fonts.add(fontFace);
+    
+                loadedFonts.push(fontName);
+    
+                console.log(`字型載入成功：${fontName}`);
+            } catch (error) {
+                console.error(`字型載入失敗：${fontName}`, error);
+            }
+        }
+    
+        select.innerHTML = "";
+    
+        loadedFonts.forEach(fontName => {
+            const option = document.createElement("option");
+            option.value = fontName;
+            option.textContent = fontName;
+            select.appendChild(option);
+        });
+    
+        if (loadedFonts.length === 0) {
+            select.innerHTML = '<option value="">沒有可用字型</option>';
+            return;
+        }
+    
+        const defaultFont = loadedFonts.includes("Merge")
+            ? "Merge"
+            : loadedFonts[0];
+    
+        select.value = defaultFont;
+        applySelectedFont(defaultFont);
+    
+        select.addEventListener("change", () => {
+            applySelectedFont(select.value);
+        });
+    }
+    
+    
+    function applySelectedFont(fontName) {
+        document.querySelectorAll(
+            ".expand, .poem-middle, .phrase-fallback"
+        ).forEach(element => {
+            element.style.fontFamily =
+                `"${fontName}", sans-serif`;
+        });
+    
+        console.log(`目前使用字型：${fontName}`);
+    }
+
+    function convertBasicShapeToPath(element) {
+        const tag = element.tagName.toLowerCase();
+        const n = name => parseFloat(element.getAttribute(name)) || 0;
+        let d = "";
+        if (tag === "line") {
+            d = `M ${n("x1")} ${n("y1")} L ${n("x2")} ${n("y2")}`;
+        } else if (tag === "polyline" || tag === "polygon") {
+            const points = (element.getAttribute("points") || "").trim().split(/[ ,]+/).map(Number);
+            if (points.length < 4 || points.length % 2) return null;
+            d = points.reduce((acc, value, index) => acc + (index % 2 === 0 ? `${index === 0 ? "M" : " L"} ${value}` : ` ${value}`), "");
+            if (tag === "polygon") d += " Z";
+        } else if (tag === "rect") {
+            const x=n("x"), y=n("y"), w=n("width"), h=n("height");
+            if (!(w > 0 && h > 0)) return null;
+            let rx=Math.max(0, n("rx")), ry=Math.max(0, n("ry"));
+            if (!rx && ry) rx=ry;
+            if (!ry && rx) ry=rx;
+            rx=Math.min(rx,w/2); ry=Math.min(ry,h/2);
+            d = rx && ry
+                ? `M ${x+rx} ${y} H ${x+w-rx} A ${rx} ${ry} 0 0 1 ${x+w} ${y+ry} V ${y+h-ry} A ${rx} ${ry} 0 0 1 ${x+w-rx} ${y+h} H ${x+rx} A ${rx} ${ry} 0 0 1 ${x} ${y+h-ry} V ${y+ry} A ${rx} ${ry} 0 0 1 ${x+rx} ${y} Z`
+                : `M ${x} ${y} H ${x+w} V ${y+h} H ${x} Z`;
+        } else if (tag === "circle" || tag === "ellipse") {
+            const cx=n("cx"), cy=n("cy");
+            const rx=tag === "circle" ? n("r") : n("rx");
+            const ry=tag === "circle" ? rx : n("ry");
+            if (!(rx > 0 && ry > 0)) return null;
+            d = `M ${cx-rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx+rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx-rx} ${cy} Z`;
+        } else {
+            return null;
+        }
+        const path = document.createElementNS(SVG_NS, "path");
+        for (const attr of [...element.attributes]) {
+            if (!["x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "points"].includes(attr.name)) {
+                path.setAttribute(attr.name, attr.value);
+            }
+        }
+        path.setAttribute("d", d);
+        element.replaceWith(path);
+        return path;
+    }
+
+    function getMorphablePaths(svg) {
+        const unsupported = [...svg.querySelectorAll("text, use, image, foreignObject")];
+        if (unsupported.length) {
+            throw new Error("SVG 含有文字、use、image 或 foreignObject 元素；請先將這些元素轉成路徑（Path）再使用變形動畫。");
+        }
+        const shapes = [...svg.querySelectorAll("line, polyline, polygon, rect, circle, ellipse")]
+            .filter(shape => !shape.closest("defs, clipPath, mask, marker, pattern, symbol"));
+        for (const shape of shapes) {
+            if (!convertBasicShapeToPath(shape)) {
+                throw new Error(`無法轉換 SVG 元素：${shape.tagName}`);
+            }
+        }
+        return [...svg.querySelectorAll("path")]
+            .filter(path => !path.closest("defs, clipPath, mask, marker, pattern, symbol"));
+    }
+
+    const STYLE_PROPERTIES = [
+        "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap",
+        "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+        "stroke-opacity", "opacity", "clip-rule", "vector-effect", "paint-order"
+    ];
+
+    function normalizeSvgForMorph(svg,enlarge = 1) {
+        mountForMeasurement(svg);
+        try {
+            const paths = getMorphablePaths(svg);
+            // 測試
+            // console.log("SVG 檢查：", {
+            //     viewBox: svg.getAttribute("viewBox"),
+            //     pathCount: paths.length,
+            //     pathD: paths[0]?.getAttribute("d")?.length,
+            //     fill: paths[0] ? getComputedStyle(paths[0]).fill : null,
+            //     bbox: paths[0]?.getBBox()
+            // });
+            // 測試
+            if (!paths.length) throw new Error("SVG 中找不到可變形的圖形路徑。");
+            const rootScreenMatrix = svg.getScreenCTM();
+            if (!rootScreenMatrix) throw new Error("瀏覽器無法計算 SVG 座標，請確認 SVG 有有效的 viewBox。");
+            const rootInverse = rootScreenMatrix.inverse();
+            const pathRecords = paths.map(path => {
+                const length = path.getTotalLength();
+                if (!Number.isFinite(length) || length <= 0) return null;
+                const pathMatrix = rootInverse.multiply(path.getScreenCTM());
+                const sampleCount = Math.max(48, Math.min(420, Math.ceil(length / 2.5)));
+                const points = [];
+                for (let i = 0; i <= sampleCount; i++) {
+                    const point = path.getPointAtLength(length * i / sampleCount);
+                    const mapped = new DOMPoint(point.x, point.y).matrixTransform(pathMatrix);
+                    points.push({ x: mapped.x, y: mapped.y });
+                }
+                const computed = getComputedStyle(path);
+                const styles = {};
+                for (const property of STYLE_PROPERTIES) {
+                    const value = computed.getPropertyValue(property);
+                    if (value) styles[property] = value;
+                }
+                return {path,points,styles,sampleSpacing: length / sampleCount,closed: /[zZ]\s*$/.test(path.getAttribute("d") || "")};
+            }).filter(Boolean);
+
+            if (!pathRecords.length) throw new Error("SVG 路徑沒有可計算的筆畫長度。");
+
+            const allPoints = pathRecords.flatMap(record => record.points);
+            
+            const minX = Math.min(...allPoints.map(point => point.x));
+            const maxX = Math.max(...allPoints.map(point => point.x));
+            const minY = Math.min(...allPoints.map(point => point.y));
+            const maxY = Math.max(...allPoints.map(point => point.y));
+            
+            const boxWidth = Math.max(maxX - minX, 0.001);
+            const boxHeight = Math.max(maxY - minY, 0.001);
+            
+            const availableSize = NORMALIZED_SIZE - NORMALIZED_PADDING * 2;
+            
+            const scale = availableSize / Math.max(boxWidth, boxHeight);
+            
+            const finalScale = scale * enlarge;
+
+            function getMedian(values) {
+                const sorted = [...values].sort((a, b) => a - b);
+                const middle = Math.floor(sorted.length / 2);
+            
+                return sorted.length % 2 === 0
+                    ? (sorted[middle - 1] + sorted[middle]) / 2
+                    : sorted[middle];
+            }
+            
+            const centerX = getMedian(allPoints.map(point => point.x));
+            const centerY = getMedian(allPoints.map(point => point.y));
+            
+            const offsetX = NORMALIZED_SIZE / 2 - centerX * finalScale;
+            const offsetY = NORMALIZED_SIZE / 2 - centerY * finalScale;
+
+            const normalizedSvg = document.createElementNS(SVG_NS, "svg");
+            normalizedSvg.setAttribute("viewBox", `0 0 ${NORMALIZED_SIZE} ${NORMALIZED_SIZE}`);
+            normalizedSvg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+            normalizedSvg.setAttribute("xmlns", SVG_NS);
+            normalizedSvg.classList.add("glyph-svg");
+
+            function scaleStrokeMetric(value) {
+                if (!value || value === "none" || value.includes("%")) return value;
+                return value.replace(/-?\d*\.?\d+(?:e[-+]?\d+)?/ig, number => String(Number(number) * finalScale));
+            }
+
+            for (const record of pathRecords) {
+                const points = record.points.map(point => ({
+                    x: point.x * finalScale + offsetX,
+                    y: point.y * finalScale + offsetY
+                }));
+            const commands = [];
+            let previous = null;
+            
+            const gapThreshold = Math.max(9,record.sampleSpacing * finalScale * 2.5);
+            
+            for (const point of points) {
+                const distance = previous
+                    ? Math.hypot(
+                        point.x - previous.x,
+                        point.y - previous.y
+                    )
+                    : 0;
+            
+                const separated = previous && distance > gapThreshold;
+            
+                commands.push(
+                    `${!previous || separated ? "M" : "L"} ${point.x.toFixed(3)} ${point.y.toFixed(3)}`
+                );
+            
+                previous = point;
+            }
+                if (record.closed && points.length > 2) commands.push("Z");
+                const normalizedPath = document.createElementNS(SVG_NS, "path");
+                normalizedPath.setAttribute("d", commands.join(" "));
+                for (const [property, value] of Object.entries(record.styles)) {
+                    const adjusted = ["stroke-width", "stroke-dasharray", "stroke-dashoffset"].includes(property)
+                        ? scaleStrokeMetric(value)
+                        : value;
+                    normalizedPath.setAttribute(property, adjusted);
+                }
+                normalizedSvg.append(normalizedPath);
+            }
+            return normalizedSvg;
+        } finally {
+            unmountAfterMeasurement(svg);
+        }
+    }
+
+
+    async function renderOriginalShowcase(category) {
+        // 等待瀏覽器字型系統就緒；展示字形本身使用 SVG，不綁定特定的 Merge 字型。
+        await document.fonts.ready;
+
+        const lines = document.querySelectorAll(".phrase-line");
+
+        for (const line of lines) {
+            const phrase = line.dataset.phrase || line.textContent || "";
+            line.replaceChildren();
+
+            for (const char of phrase) {
+                if (/\s/.test(char)) {
+                    line.appendChild(document.createTextNode(char));
+                    continue;
+                }
+
+                const candidates = roughGlyphsByLabel.get(char) || [];
+                const roughEntry = candidates.find(item =>
+                    item.category === category &&
+                    neatGlyphsByLabel.has(`${item.category}/${char}`)
+                ) || candidates.find(item =>
+                    neatGlyphsByLabel.has(`${item.category}/${char}`)
+                );
+
+                const matchedCategory = roughEntry?.category;
+                const neatPath = matchedCategory
+                    ? neatGlyphsByLabel.get(`${matchedCategory}/${char}`)
+                    : null;
+
+                if (!neatPath || !roughEntry) {
+                    line.appendChild(document.createTextNode(char));
+                    continue;
+                }
+
+                try {
+                    const [rawNeatSvg, rawRoughSvg] = await Promise.all([
+                        loadSvg(neatPath),
+                        loadSvg(roughEntry.path)
+                    ]);
+
+                    const neatSvg = normalizeSvgForMorph(rawNeatSvg, 1);
+                    const roughSvg = normalizeSvgForMorph(rawRoughSvg, 1.5);
+
+                    const sourcePaths = [...neatSvg.querySelectorAll("path")];
+                    const targetPaths = [...roughSvg.querySelectorAll("path")];
+
+                    if (
+                        sourcePaths.length === 0 ||
+                        sourcePaths.length !== targetPaths.length
+                    ) {
+                        console.warn(
+                            `展示字「${char}」路徑數量不一致：${sourcePaths.length} / ${targetPaths.length}`
+                        );
+                        line.appendChild(document.createTextNode(char));
+                        continue;
+                    }
+
+                    const wrapper = document.createElement("span");
+                    wrapper.className = "phrase-glyph-wrapper";
+                    wrapper.style.display = "inline-block";
+                    wrapper.style.width = "1em";
+                    wrapper.style.height = "1em";
+                    wrapper.style.verticalAlign = "-0.15em";
+                    wrapper.style.overflow = "visible";
+
+                    const svgElement = document.importNode(neatSvg, true);
+                    svgElement.setAttribute("role", "img");
+                    svgElement.setAttribute("aria-label", `${char}字體變形動畫`);
+                    svgElement.style.width = "100%";
+                    svgElement.style.height = "100%";
+                    svgElement.style.overflow = "visible";
+
+                    wrapper.appendChild(svgElement);
+                    line.appendChild(wrapper);
+
+                    const animatedSourcePaths = [...svgElement.querySelectorAll("path")];
+                    const animations = animatedSourcePaths.map((sourcePath, index) =>
+                        gsap.to(sourcePath, {
+                            morphSVG: targetPaths[index],
+                            duration: 2,
+                            ease: "expo.inOut",
+                            repeat: -1,
+                            yoyo: true
+                        })
+                    );
+
+                    currentAnimations.push(...animations);
+                } catch (error) {
+                    console.error(`字體動畫失敗：${char}`, error);
+                    line.appendChild(document.createTextNode(char));
+                }
+            }
+        }
+    }
+
+    function createCard(pair, sourceSvg, targetSvg) {
+        const sourcePaths = [...sourceSvg.querySelectorAll("path")];
+        const targetPaths = [...targetSvg.querySelectorAll("path")];
+        if (!sourcePaths.length || sourcePaths.length !== targetPaths.length) {
+            throw new Error(`${pair.category}/${pair.label}.svg 正規化後的工整與潦草筆畫數量不一致（${sourcePaths.length} / ${targetPaths.length}），目前無法逐筆畫變形。`);
+        }
+        const card = document.createElement("figure");
+        card.className = "svg-card";
+        const caption = document.createElement("figcaption");
+        caption.textContent = pair.label;
+        sourceSvg.setAttribute("role", "img");
+        sourceSvg.setAttribute("aria-label", `${pair.label}字體變形動畫`);
+        sourceSvg.classList.add("glyph-svg");
+        card.append(caption, sourceSvg);
+        gallery.append(card);
+
+        const animations = sourcePaths.map((sourcePath, index) => gsap.to(sourcePath, {
+            morphSVG: targetPaths[index],
+            duration: 2,
+            ease: "expo.inOut",
+            repeat: -1,
+            yoyo: true
+        }));
+        currentAnimations.push(...animations);
+    }
+    
+    function renderPagination(totalPages) {
+        paginationNav.replaceChildren();
+    
+        function addPageButton(label, page, disabled = false, active = false) {
+            const button = document.createElement("button");
+    
+            button.type = "button";
+            button.className = "page-button";
+            button.textContent = label;
+            button.disabled = disabled;
+    
+            if (active) {
+                button.classList.add("active");
+                button.setAttribute("aria-current", "page");
+            }
+    
+            button.addEventListener("click", () => {
+                loadSelectedCategory(page);
+            });
+    
+            paginationNav.append(button);
+        }
+    
+        addPageButton("<<", 1, currentPage === 1);
+    
+        addPageButton("<", currentPage - 1, currentPage === 1);
+    
+        for (let page = 1; page <= totalPages; page++) {
+            addPageButton(
+                String(page),
+                page,
+                false,
+                page === currentPage
+            );
+        }
+    
+        addPageButton(">", currentPage + 1, currentPage === totalPages);
+    
+        addPageButton(">>", totalPages, currentPage === totalPages);
+    }
+
+    
+    async function loadSelectedCategory(page = currentPage) {
+        if (isLoading) return;
+    
+        const category = categorySelect.value;
+        if (!category) return;
+    
+        const allPairs = pairedByCategory.get(category) || [];
+    
+        const totalPages = Math.ceil(allPairs.length / PAGE_SIZE);
+    
+        if (totalPages === 0) {
+            setStatus("找不到可顯示的字體。");
+            paginationNav.replaceChildren();
+            return;
+        }
+    
+        currentPage = Math.max(1, Math.min(page, totalPages));
+    
+        const startIndex = (currentPage - 1) * PAGE_SIZE;
+        const selected = allPairs.slice(
+            startIndex,
+            startIndex + PAGE_SIZE
+        );
+    
+        isLoading = true;
+        categorySelect.disabled = true;
+
+        currentAnimations.forEach(animation => animation.kill());
+        currentAnimations = [];
+    
+
+        gallery.replaceChildren();
+    
+
+        paginationNav.querySelectorAll("button").forEach(button => {
+            button.disabled = true;
+        });
+    
+        try {
+            if (typeof MorphSVGPlugin === "undefined") {
+                throw new Error(
+                    "MorphSVGPlugin 載入失敗。請確認網路連線及 index.html 中的外掛網址。"
+                );
+            }
+    
+            await renderOriginalShowcase(category);
+    
+            setStatus(
+                `正在載入「${category}」第 ${currentPage} / ${totalPages} 頁，共 ${selected.length} 個字…`
+            );
+    
+            const failed = [];
+    
+            for (let i = 0; i < selected.length; i += 20) {
+                const batch = selected.slice(i, i + 20);
+    
+                const results = await Promise.allSettled(
+                    batch.map(async pair => {
+                        const [rawSourceSvg, rawTargetSvg] = await Promise.all([
+                            loadSvg(pair.source),
+                            loadSvg(pair.target)
+                        ]);
+    
+                        const sourceSvg = normalizeSvgForMorph(rawSourceSvg, 1);
+                        const targetSvg = normalizeSvgForMorph(rawTargetSvg, 1.5);
+    
+                        createCard(pair, sourceSvg, targetSvg);
+                    })
+                );
+    
+                failed.push(
+                    ...results.filter(result => result.status === "rejected")
+                );
+            }
+    
+            const successCount = selected.length - failed.length;
+    
+            setStatus(
+                `完成：「${category}」第 ${currentPage} / ${totalPages} 頁，成功顯示 ${successCount} / ${selected.length} 個字`,
+                failed.length
+                    ? `${failed.length} 個字載入失敗，詳細原因請查看瀏覽器 Console。`
+                    : `目前種類有 ${allPairs.length} 個配對字體，共 ${totalPages} 頁。`
+            );
+    
+            failed.forEach(result => console.error(result.reason));
+    
+        } catch (error) {
+            console.error(error);
+            setStatus("載入失敗", error.message);
+    
+        } finally {
+            isLoading = false;
+            categorySelect.disabled = false;
+    
+            renderPagination(totalPages);
+        }
+    }
+    async function initialize() {
+        categorySelect.disabled = true;
+        try {
+            if (!config) throw new Error("找不到 config.js，請確認它位於 index.html 同一層目錄。");
+            setStatus("正在搜尋同一個 GitHub Repository 的 font_dataset…");
+        const { paths, fontPaths } = await getRepositoryFiles();
+        
+        await initFontSelector(fontPaths);
+        
+        pairedByCategory = buildPairs(paths);
+            populateCategorySelect();
+            setStatus(`找到 ${pairedByCategory.size} 種字體種類，正在載入展示內容…`);
+            await loadSelectedCategory();
+        } catch (error) {
+            console.error(error);
+            setStatus("載入失敗", error.message);
+        }
+    }
+    
+    categorySelect.addEventListener("change", () => {
+        currentPage = 1;
+        loadSelectedCategory(1);
+    });
+    
+    
+    initialize();
+})();
