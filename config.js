@@ -1,6 +1,6 @@
 window.FONT_DATA_CONFIG = {
-    owner: "renny2001",
-    repo: "ML-HW08",
+    owner: "",
+    repo: "",
     branch: "main",
     datasetPath: "font_dataset",
     neatFolder: "工整",
